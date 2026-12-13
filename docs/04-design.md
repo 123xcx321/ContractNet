@@ -2095,6 +2095,7 @@ history(contract_id: str) -> list[Bid]
 # ── Agent ──
 bid(contract: Contract) -> Bid | None
 execute(contract: Contract) -> Artifact
+set_busy(busy: bool) -> None
 
 # ── Orchestrator ──
 run(goal: str) -> RunResult

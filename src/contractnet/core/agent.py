@@ -56,6 +56,11 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
     def is_busy(self) -> bool:
         return self._busy
 
+    def set_busy(self, busy: bool) -> None:
+        '''由 Orchestrator 在 submit 之前置 True、任务结束后置 False（ADR-10 / ADR-16）。
+        is_busy 保持只读，唯一写方是 Orchestrator。'''
+        self._busy = busy
+
     def bid(self, contract: Contract) -> Bid | None:
         '''评估是否竞标。返回 None 表示不参与。
 
@@ -84,40 +89,36 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
                 artifact_type='text',
             )
 
-        self._busy=True
-        try:
-            messages=self._build_messages(contract)
-            steps=0
-            last_content = ''
+        messages=self._build_messages(contract)
+        steps=0
+        last_content = ''
 
-            while steps<contract.deadline_steps:
-                resp=self.llm.chat(messages,tools=None)
-                last_content=resp.content
+        while steps<contract.deadline_steps:
+            resp=self.llm.chat(messages,tools=None)
+            last_content=resp.content
 
-                if not resp.tool_calls:
-                    break
+            if not resp.tool_calls:
+                break
 
-                messages.append(self._assistant_message(resp))
+            messages.append(self._assistant_message(resp))
 
-                for call in resp.tool_calls:
-                    content = self._run_tool(call)
-                    messages.append(
-                        {
-                            'role': 'tool',
-                            'tool_call_id': call.id,
-                            'content': content,
-                        }
-                    )
-                steps +=1
-
-            return Artifact(
-                    task_id=contract.task_id,
-                    content=last_content,
-                    artifact_type='text',
-                    quality=None,
+            for call in resp.tool_calls:
+                content = self._run_tool(call)
+                messages.append(
+                    {
+                        'role': 'tool',
+                        'tool_call_id': call.id,
+                        'content': content,
+                    }
                 )
-        finally:
-            self._busy=False
+            steps +=1
+
+        return Artifact(
+            task_id=contract.task_id,
+            content=last_content,
+            artifact_type='text',
+            quality=None,
+        )
 
 
     #构造message
