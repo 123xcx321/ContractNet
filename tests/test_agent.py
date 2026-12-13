@@ -107,6 +107,26 @@ def test_bid_returns_matching_bid():
     assert bid.agent_id == 'agent_coder'
 
 
+def test_set_busy_updates_is_busy():
+    agent, _ = make_agent(responses=[])
+
+    assert agent.is_busy is False
+    agent.set_busy(True)
+    assert agent.is_busy is True
+    agent.set_busy(False)
+    assert agent.is_busy is False
+
+
+@pytest.mark.parametrize('initial_busy', [False, True])
+def test_execute_does_not_change_busy(initial_busy):
+    agent, _ = make_agent(responses=[make_response('done')])
+    agent.set_busy(initial_busy)
+
+    agent.execute(make_contract())
+
+    assert agent.is_busy is initial_busy
+
+
 def test_execute_without_tools_returns_artifact():
     agent, gateway = make_agent(responses=[make_response('最终答案')])
     contract = make_contract()
