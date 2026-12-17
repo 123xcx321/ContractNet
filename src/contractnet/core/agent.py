@@ -8,8 +8,10 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
+import re
 from abc import ABC
 from typing import TYPE_CHECKING
 
@@ -21,6 +23,72 @@ if TYPE_CHECKING:
     from contractnet.tools.sandbox import ToolSandbox
 
 logger = logging.getLogger(__name__)
+
+_CODE_NODES = (
+    ast.Import,
+    ast.ImportFrom,
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.Assign,
+    ast.AnnAssign,
+    ast.AugAssign,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.If,
+    ast.With,
+    ast.AsyncWith,
+    ast.Try,
+    ast.Return,
+    ast.Raise,
+    ast.Assert,
+    ast.Call,
+)
+
+
+def _unwrap_code_fence(text: str) -> str | None:
+    '''仅当整段内容被一对代码围栏完整包裹时，返回围栏内的正文。'''
+    lines = text.strip().splitlines()
+    if len(lines) < 3:
+        return None
+    if not lines[0].startswith('```') or lines[-1].strip() != '```':
+        return None
+    return '\n'.join(lines[1:-1])
+
+
+def _infer_artifact_type(content: str) -> str:
+    '''按产出内容推断 artifact_type：数据 > 代码 > 报告 > 普通文本。'''
+    text = (content or '').strip()
+    if not text:
+        return 'text'
+    candidate = _unwrap_code_fence(text) or text
+    for sample in (text, candidate):
+        try:
+            parsed = json.loads(sample)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
+        if isinstance(parsed, (dict, list)):
+            return 'data'
+    try:
+        tree = ast.parse(candidate)
+    except (SyntaxError, ValueError):
+        tree = None
+    if tree is not None and any(isinstance(node, _CODE_NODES) for node in ast.walk(tree)):
+        return 'code'
+    if re.match(r'^#{1,6}\s', candidate):
+        return 'report'
+    return 'text'
+
+
+def _prepare_artifact_content(content: str) -> tuple[str, str]:
+    '''推断 artifact_type；只有完整围栏包裹的代码或数据才提取正文。'''
+    artifact_type = _infer_artifact_type(content)
+    if artifact_type in ('code', 'data'):
+        unwrapped = _unwrap_code_fence(content)
+        if unwrapped is not None:
+            content = unwrapped
+    return content, artifact_type
 
 
 class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆子类
@@ -83,10 +151,12 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
         '''
         #保留假实行，保证quickstart不退化
         if self.llm is None:
+            content = f'[{self.name}] 干完了：{contract.description}'
+            content, artifact_type = _prepare_artifact_content(content)
             return Artifact(
                 task_id=contract.task_id,
-                content=f'[{self.name}] 干完了：{contract.description}',
-                artifact_type='text',
+                content=content,
+                artifact_type=artifact_type,
             )
 
         messages=self._build_messages(contract)
@@ -113,10 +183,11 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
                 )
             steps +=1
 
+        content, artifact_type = _prepare_artifact_content(last_content)
         return Artifact(
             task_id=contract.task_id,
-            content=last_content,
-            artifact_type='text',
+            content=content,
+            artifact_type=artifact_type,
             quality=None,
         )
 
