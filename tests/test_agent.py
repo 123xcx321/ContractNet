@@ -238,3 +238,22 @@ def test_execute_llm_error_propagates():
 
     with pytest.raises(LLMError):
         agent.execute(make_contract())
+
+
+@pytest.mark.parametrize(
+    ('content', 'expected'),
+    [
+        ('def add(a, b):\n    return a + b', 'code'),
+        ('```python\ndef add(a, b):\n    return a + b\n```', 'code'),
+        ('{"name": "todo", "items": []}', 'data'),
+        ('[1, 2, 3]', 'data'),
+        ('# 报告\n\n## 结论\n数据正常', 'report'),
+        ('最终答案', 'text'),
+    ],
+)
+def test_artifact_type_inferred_from_content(content, expected):
+    agent, _ = make_agent(responses=[make_response(content)])
+
+    artifact = agent.execute(make_contract())
+
+    assert artifact.artifact_type == expected
