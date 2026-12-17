@@ -47,18 +47,14 @@ _CODE_NODES = (
 )
 
 
-def _strip_code_fence(text: str) -> str:
-    '''去掉 Markdown 代码围栏，保留围栏内的正文。'''
-    stripped = text.strip()
-    if not stripped.startswith('```'):
-        return stripped
-    first_newline = stripped.find('\n')
-    if first_newline == -1:
-        return stripped
-    body = stripped[first_newline + 1:]
-    if body.rstrip().endswith('```'):
-        body = body.rstrip()[:-3]
-    return body.strip()
+def _unwrap_code_fence(text: str) -> str | None:
+    '''仅当整段内容被一对代码围栏完整包裹时，返回围栏内的正文。'''
+    lines = text.strip().splitlines()
+    if len(lines) < 3:
+        return None
+    if not lines[0].startswith('```') or lines[-1].strip() != '```':
+        return None
+    return '\n'.join(lines[1:-1])
 
 
 def _infer_artifact_type(content: str) -> str:
@@ -66,7 +62,7 @@ def _infer_artifact_type(content: str) -> str:
     text = (content or '').strip()
     if not text:
         return 'text'
-    candidate = _strip_code_fence(text)
+    candidate = _unwrap_code_fence(text) or text
     for sample in (text, candidate):
         try:
             parsed = json.loads(sample)
@@ -83,6 +79,16 @@ def _infer_artifact_type(content: str) -> str:
     if re.match(r'^#{1,6}\s', candidate):
         return 'report'
     return 'text'
+
+
+def _prepare_artifact_content(content: str) -> tuple[str, str]:
+    '''推断 artifact_type；只有完整围栏包裹的代码或数据才提取正文。'''
+    artifact_type = _infer_artifact_type(content)
+    if artifact_type in ('code', 'data'):
+        unwrapped = _unwrap_code_fence(content)
+        if unwrapped is not None:
+            content = unwrapped
+    return content, artifact_type
 
 
 class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆子类
@@ -146,10 +152,11 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
         #保留假实行，保证quickstart不退化
         if self.llm is None:
             content = f'[{self.name}] 干完了：{contract.description}'
+            content, artifact_type = _prepare_artifact_content(content)
             return Artifact(
                 task_id=contract.task_id,
                 content=content,
-                artifact_type=_infer_artifact_type(content),
+                artifact_type=artifact_type,
             )
 
         messages=self._build_messages(contract)
@@ -176,10 +183,11 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
                 )
             steps +=1
 
+        content, artifact_type = _prepare_artifact_content(last_content)
         return Artifact(
             task_id=contract.task_id,
-            content=last_content,
-            artifact_type=_infer_artifact_type(last_content),
+            content=content,
+            artifact_type=artifact_type,
             quality=None,
         )
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import copy
+import json
 
 import pytest
 
@@ -241,19 +243,39 @@ def test_execute_llm_error_propagates():
 
 
 @pytest.mark.parametrize(
-    ('content', 'expected'),
+    ('content', 'expected_type', 'expected_content'),
     [
-        ('def add(a, b):\n    return a + b', 'code'),
-        ('```python\ndef add(a, b):\n    return a + b\n```', 'code'),
-        ('{"name": "todo", "items": []}', 'data'),
-        ('[1, 2, 3]', 'data'),
-        ('# 报告\n\n## 结论\n数据正常', 'report'),
-        ('最终答案', 'text'),
+        ('def add(a, b):\n    return a + b', 'code', 'def add(a, b):\n    return a + b'),
+        (
+            '```python\ndef add(a, b):\n    return a + b\n```',
+            'code',
+            'def add(a, b):\n    return a + b',
+        ),
+        (
+            '```\nprint(1)\n```',
+            'code',
+            'print(1)',
+        ),
+        ('{"name": "todo", "items": []}', 'data', '{"name": "todo", "items": []}'),
+        ('```json\n{"name": "todo"}\n```', 'data', '{"name": "todo"}'),
+        ('[1, 2, 3]', 'data', '[1, 2, 3]'),
+        ('# 报告\n\n## 结论\n数据正常', 'report', '# 报告\n\n## 结论\n数据正常'),
+        (
+            '# 报告\n\n```python\nprint(1)\n```\n',
+            'report',
+            '# 报告\n\n```python\nprint(1)\n```\n',
+        ),
+        ('最终答案', 'text', '最终答案'),
     ],
 )
-def test_artifact_type_inferred_from_content(content, expected):
+def test_artifact_content_and_type_inferred_from_content(content, expected_type, expected_content):
     agent, _ = make_agent(responses=[make_response(content)])
 
     artifact = agent.execute(make_contract())
 
-    assert artifact.artifact_type == expected
+    assert artifact.artifact_type == expected_type
+    assert artifact.content == expected_content
+    if expected_type == 'code':
+        ast.parse(artifact.content)
+    elif expected_type == 'data':
+        json.loads(artifact.content)
