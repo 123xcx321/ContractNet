@@ -16,6 +16,7 @@ from abc import ABC
 from typing import TYPE_CHECKING
 
 from contractnet.core.types import Artifact, Bid, Contract, LLMResponse, ToolCall
+from contractnet.tools.schema import tool_schemas
 
 if TYPE_CHECKING:
     from contractnet.llm.gateway import LLMGateway
@@ -110,7 +111,8 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
         self._agent_id = agent_id
         self.name = name
         self.task_types = task_types  # '*' 表示通配（兜底 Agent）
-        self.tools = tools or []
+        self.tools = list(tools or [])
+        tool_schemas(self.tools)  # 构造期校验工具名，未知名字立即抛 ValueError
         self.llm = llm
         self.sandbox = sandbox
         self.memory = memory
@@ -159,12 +161,14 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
                 artifact_type=artifact_type,
             )
 
+        allowed_tools = self._allowed_tool_names(contract)
+        schemas = tool_schemas(allowed_tools)
         messages=self._build_messages(contract)
         steps=0
         last_content = ''
 
         while steps<contract.deadline_steps:
-            resp=self.llm.chat(messages,tools=None)
+            resp=self.llm.chat(messages,tools=schemas or None)
             last_content=resp.content
 
             if not resp.tool_calls:
@@ -173,7 +177,7 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
             messages.append(self._assistant_message(resp))
 
             for call in resp.tool_calls:
-                content = self._run_tool(call)
+                content = self._run_tool(call, set(allowed_tools))
                 messages.append(
                     {
                         'role': 'tool',
@@ -194,10 +198,12 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
 
     #构造message
     def _build_messages(self, contract: Contract) -> list[dict]:
+        allowed_tools = self._allowed_tool_names(contract)
         system = (
             f'你是 {self.name}（agent_id={self.agent_id}）。\n'
             f'可接任务类型：{", ".join(self.task_types)}。\n'
-            f'可用工具：{", ".join(self.tools) or "无"}。\n'
+            f'可用工具：{", ".join(allowed_tools) or "无"}。\n'
+            '工具调用不超过 3 次。\n'
             '只输出最终结果，不要编造工具结果。'
         )
         if self.memory is not None:
@@ -225,6 +231,11 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
             {'role': 'user', 'content': user},
         ]
 
+    def _allowed_tool_names(self, contract: Contract) -> list[str]:
+        '''返回本契约允许使用的工具名（self.tools 减去 forbidden_tools）。'''
+        forbidden = set(contract.constraints.forbidden_tools)
+        return [name for name in self.tools if name not in forbidden]
+
     @staticmethod
     def _assistant_message(resp: LLMResponse) -> dict:
         '''优先原样回填 raw_message；没有时按 OpenAI 格式重建。'''
@@ -248,8 +259,11 @@ class BaseAgent(ABC):  # noqa: B024 - W3 先用具体类，W4 再决定是否拆
             ]
         return message
 
-    def _run_tool(self, call: ToolCall) -> str:
+    def _run_tool(self, call: ToolCall, allowed_tools: set[str]) -> str:
         '''执行一次工具；任何失败都转成字符串，不抛给 ReAct 循环。'''
+        if call.name not in allowed_tools:
+            return f'Error: 工具 {call.name} 不在允许列表中'
+
         if call.args_error:
             return f'Error: {call.args_error}'
 
